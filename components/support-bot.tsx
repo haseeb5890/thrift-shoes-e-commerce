@@ -5,7 +5,7 @@ import Script from "next/script"
 import { createClient } from "@/lib/supabase/client"
 import { getSupportBotIdentity } from "@/app/actions/support-bot"
 
-const TENANT_KEY = process.env.NEXT_PUBLIC_VECHAT_TENANT_KEY
+const TENANT_KEY = process.env.VECHAT_TENANT_KEY
 const API_URL = process.env.NEXT_PUBLIC_VECHAT_API_URL ?? "https://vechat.onrender.com"
 
 type SupportBotApi = {
