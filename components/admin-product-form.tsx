@@ -1,6 +1,6 @@
 "use client"
 
-import { useTransition } from "react"
+import { useState, useTransition } from "react"
 import { useRouter } from "next/navigation"
 import { toast } from "sonner"
 import { createProduct, updateProduct } from "@/app/actions/products"
@@ -37,6 +37,7 @@ const fieldClass = "h-12 border border-input bg-card px-3"
 export function AdminProductForm(props: Props) {
   const router = useRouter()
   const { start, finish } = useAdminProductUpload()
+  const [isSaving, setIsSaving] = useState(false)
   const [, startTransition] = useTransition()
   const isEdit = props.mode === "edit"
   const product = isEdit ? props.product : null
@@ -45,18 +46,27 @@ export function AdminProductForm(props: Props) {
 
   function handleSubmit(e: React.FormEvent<HTMLFormElement>) {
     e.preventDefault()
+    if (isSaving) return
+
+    setIsSaving(true)
     const formData = new FormData(e.currentTarget)
     const label = String(formData.get("name") || product?.name || "product")
+    const savingToastId = toast.loading(isEdit ? "Saving changes..." : "Creating product...")
 
     start(label)
     router.push("/admin/products")
 
     startTransition(async () => {
-      const result = isEdit ? await updateProduct(formData) : await createProduct(formData)
-      finish()
-      if ("error" in result) toast.error(result.error)
-      else toast.success(isEdit ? "Product updated" : "Product created")
-      router.refresh()
+      try {
+        const result = isEdit ? await updateProduct(formData) : await createProduct(formData)
+        if ("error" in result) toast.error(result.error, { id: savingToastId })
+        else toast.success(isEdit ? "Product updated" : "Product created", { id: savingToastId })
+      } catch (error) {
+        toast.error(error instanceof Error ? error.message : "Couldn't save this product. Please try again.", { id: savingToastId })
+      } finally {
+        finish()
+        router.refresh()
+      }
     })
   }
 
@@ -102,23 +112,6 @@ export function AdminProductForm(props: Props) {
         <input type="checkbox" name="isFeatured" defaultChecked={product?.isFeatured} /> Feature on homepage
       </label>
 
-      {isEdit && images.length > 0 && (
-        <div>
-          <label className="text-xs font-bold uppercase tracking-widest text-muted-foreground">Current photos</label>
-          <div className="mt-2 grid grid-cols-3 gap-2 sm:grid-cols-4">
-            {images.map((item) => (
-              <label key={item.id} className="relative aspect-square overflow-hidden border border-border bg-secondary">
-                {/* eslint-disable-next-line @next/next/no-img-element */}
-                <img src={item.url} alt="" className="size-full object-cover" />
-                <span className="absolute inset-x-0 bottom-0 flex items-center justify-center gap-1 bg-background/90 py-1 text-[10px] font-bold uppercase">
-                  <input type="checkbox" name="removeMediaIds" value={item.id} /> Remove
-                </span>
-              </label>
-            ))}
-          </div>
-        </div>
-      )}
-
       {isEdit && video && (
         <div>
           <label className="text-xs font-bold uppercase tracking-widest text-muted-foreground">Current video</label>
@@ -131,7 +124,11 @@ export function AdminProductForm(props: Props) {
         </div>
       )}
 
-      <ProductMediaPicker imagesRequired={!isEdit} submitLabel={isEdit ? "Save changes" : "Create product"} />
+      <ProductMediaPicker
+        initialImages={images.map((item) => ({ id: item.id, url: item.url }))}
+        isSubmitting={isSaving}
+        submitLabel={isEdit ? "Save changes" : "Create product"}
+      />
     </form>
   )
 }

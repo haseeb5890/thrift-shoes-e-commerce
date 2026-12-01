@@ -15,12 +15,13 @@ export function WhatsAppFab() {
   const text = encodeURIComponent(message ?? DEFAULT_MESSAGE)
   const href = `https://wa.me/${WHATSAPP_NUMBER}?text=${text}`
 
+// TEMP: moved to the left while testing the VEChat widget (which sits bottom-right). Revert to right-6.
 return (
   <a
     href={href}
     target="_blank"
     rel="noopener noreferrer"
-    className="fixed bottom-24 right-6 z-50 flex h-14 w-14 items-center justify-center rounded-full bg-[#25D366] text-white shadow-xl transition-all duration-300 hover:scale-110 active:scale-95 hover:shadow-[#25D366]/30 hover:shadow-2xl focus:outline-none focus:ring-2 focus:ring-[#25D366] focus:ring-offset-2 md:bottom-6"
+    className="fixed bottom-24 left-6 z-50 flex h-14 w-14 items-center justify-center rounded-full bg-[#25D366] text-white shadow-xl transition-all duration-300 hover:scale-110 active:scale-95 hover:shadow-[#25D366]/30 hover:shadow-2xl focus:outline-none focus:ring-2 focus:ring-[#25D366] focus:ring-offset-2 md:bottom-6"
     aria-label="Chat with Prime Soles customer support on WhatsApp"
   >
     {/* Official Pixel-Perfect WhatsApp Geometry */}

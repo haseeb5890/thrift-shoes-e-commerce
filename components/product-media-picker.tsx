@@ -1,7 +1,7 @@
 "use client"
 
 import { useRef, useState } from "react"
-import { X } from "lucide-react"
+import { ArrowDown, ArrowUp, Star, X } from "lucide-react"
 import { toast } from "sonner"
 import imageCompression from "browser-image-compression"
 import { getMediaUploadUrl, deleteStagedMediaUrl } from "@/app/actions/media"
@@ -26,15 +26,26 @@ async function uploadToR2(file: File, kind: "image" | "video"): Promise<string> 
   return result.publicUrl
 }
 
-type MediaEntry = { previewUrl: string; publicUrl: string | null; error: string | null }
+type MediaEntry = { id?: string; previewUrl: string; publicUrl: string | null; error: string | null }
 
 function cleanUpStagedMedia(url: string) {
   deleteStagedMediaUrl(url).catch(() => toast.error("Couldn't clean up a removed file from storage — it may still be taking up space."))
 }
 
-export function ProductMediaPicker({ imagesRequired = true, submitLabel }: { imagesRequired?: boolean; submitLabel: string }) {
-  const [images, setImages] = useState<MediaEntry[]>([])
+export function ProductMediaPicker({
+  initialImages = [],
+  isSubmitting = false,
+  submitLabel,
+}: {
+  initialImages?: { id: string; url: string }[]
+  isSubmitting?: boolean
+  submitLabel: string
+}) {
+  const [images, setImages] = useState<MediaEntry[]>(() =>
+    initialImages.map(({ id, url }) => ({ id, previewUrl: url, publicUrl: url, error: null })),
+  )
   const [video, setVideo] = useState<MediaEntry | null>(null)
+  const [removedMediaIds, setRemovedMediaIds] = useState<string[]>([])
   // previewUrls removed while their upload was still in flight — once the upload resolves we
   // clean up the now-orphaned R2 file instead of adding it to the staged list.
   const removedWhileUploading = useRef<Set<string>>(new Set())
@@ -71,14 +82,28 @@ export function ProductMediaPicker({ imagesRequired = true, submitLabel }: { ima
   }
 
   function removeImage(previewUrl: string) {
-    setImages((prev) => {
-      const target = prev.find((img) => img.previewUrl === previewUrl)
-      if (target) {
-        URL.revokeObjectURL(target.previewUrl)
-        if (target.publicUrl) cleanUpStagedMedia(target.publicUrl)
-        else if (!target.error) removedWhileUploading.current.add(previewUrl)
-      }
-      return prev.filter((img) => img.previewUrl !== previewUrl)
+    const target = images.find((img) => img.previewUrl === previewUrl)
+    if (!target) return
+
+    const existingMediaId = target.id
+    if (existingMediaId) {
+      setRemovedMediaIds((removed) => [...removed, existingMediaId])
+    } else {
+      URL.revokeObjectURL(target.previewUrl)
+      if (target.publicUrl) cleanUpStagedMedia(target.publicUrl)
+      else if (!target.error) removedWhileUploading.current.add(previewUrl)
+    }
+    setImages((current) => current.filter((img) => img.previewUrl !== previewUrl))
+  }
+
+  function moveImage(index: number, destination: number) {
+    setImages((current) => {
+      if (destination < 0 || destination >= current.length) return current
+      const next = [...current]
+      const [image] = next.splice(index, 1)
+      if (!image) return current
+      next.splice(destination, 0, image)
+      return next
     })
   }
 
@@ -122,13 +147,15 @@ export function ProductMediaPicker({ imagesRequired = true, submitLabel }: { ima
   const readyImageCount = images.filter((img) => img.publicUrl).length
   const stillUploading = images.some((img) => !img.publicUrl && !img.error) || Boolean(video && !video.publicUrl && !video.error)
   const hasFailedUpload = images.some((img) => img.error) || Boolean(video?.error)
-  const canSubmit = !stillUploading && !hasFailedUpload && (!imagesRequired || readyImageCount > 0)
+  const canSubmit = !stillUploading && !hasFailedUpload && readyImageCount > 0
 
   return (
     <div className="flex flex-col gap-5">
       <div>
         <label className="text-xs font-bold uppercase tracking-widest text-muted-foreground">Product photos (multiple angles)</label>
+        <p className="mt-1 text-xs text-muted-foreground">The first photo is the main product image. Use the arrows to reorder or make any photo the main image.</p>
         <input type="file" accept="image/*" multiple onChange={onImagesChange} className="mt-2 block w-full text-sm" />
+        {removedMediaIds.map((id) => <input key={id} type="hidden" name="removeMediaIds" value={id} />)}
         {images.length > 0 && (
           <div className="mt-3 grid grid-cols-3 gap-2 sm:grid-cols-4">
             {images.map((img, index) => (
@@ -137,11 +164,31 @@ export function ProductMediaPicker({ imagesRequired = true, submitLabel }: { ima
                 {!img.publicUrl && !img.error && <div className="absolute inset-0 flex items-center justify-center bg-background/70 text-[10px] font-bold uppercase">Uploading...</div>}
                 {img.error && <div className="absolute inset-0 flex items-center justify-center bg-destructive/80 p-1 text-center text-[9px] font-bold text-destructive-foreground">{img.error}</div>}
                 {img.publicUrl && <input type="hidden" name="imageUrls" value={img.publicUrl} />}
+                <span className="absolute inset-x-0 top-0 bg-background/90 py-1 text-center text-[10px] font-bold uppercase">
+                  {index === 0 ? "Main image" : `Photo ${index + 1}`}
+                </span>
+                <div className="absolute inset-x-0 bottom-0 flex items-center justify-center gap-1 bg-background/90 p-1">
+                  {index > 0 && (
+                    <button type="button" onClick={() => moveImage(index, index - 1)} aria-label={`Move photo ${index + 1} earlier`} className="flex size-7 items-center justify-center border border-border bg-background">
+                      <ArrowUp size={14} />
+                    </button>
+                  )}
+                  {index > 0 && (
+                    <button type="button" onClick={() => moveImage(index, 0)} aria-label={`Make photo ${index + 1} the main image`} className="flex h-7 items-center gap-1 border border-border bg-background px-2 text-[10px] font-bold uppercase">
+                      <Star size={12} /> Main
+                    </button>
+                  )}
+                  {index < images.length - 1 && (
+                    <button type="button" onClick={() => moveImage(index, index + 1)} aria-label={`Move photo ${index + 1} later`} className="flex size-7 items-center justify-center border border-border bg-background">
+                      <ArrowDown size={14} />
+                    </button>
+                  )}
+                </div>
                 <button
                   type="button"
                   onClick={() => removeImage(img.previewUrl)}
                   aria-label={`Remove preview ${index + 1}`}
-                  className="absolute right-1 top-1 flex size-5 items-center justify-center rounded-full bg-foreground/80 text-background"
+                  className="absolute right-1 top-8 flex size-6 items-center justify-center rounded-full bg-foreground/80 text-background"
                 >
                   <X size={12} />
                 </button>
@@ -149,7 +196,7 @@ export function ProductMediaPicker({ imagesRequired = true, submitLabel }: { ima
             ))}
           </div>
         )}
-        {imagesRequired && images.length === 0 && <p className="mt-1 text-xs text-muted-foreground">At least one photo is required.</p>}
+        {readyImageCount === 0 && <p className="mt-1 text-xs text-muted-foreground">At least one photo is required.</p>}
       </div>
       <div>
         <label className="text-xs font-bold uppercase tracking-widest text-muted-foreground">Product video (optional)</label>
@@ -172,7 +219,7 @@ export function ProductMediaPicker({ imagesRequired = true, submitLabel }: { ima
         )}
       </div>
       {hasFailedUpload && <p className="text-sm font-bold text-destructive">Some files failed to upload — reselect them before submitting.</p>}
-      <SubmitButton canSubmit={canSubmit} stillUploading={stillUploading} submitLabel={submitLabel} />
+      <SubmitButton canSubmit={canSubmit} isSubmitting={isSubmitting} stillUploading={stillUploading} submitLabel={submitLabel} />
     </div>
   )
 }
@@ -180,10 +227,12 @@ export function ProductMediaPicker({ imagesRequired = true, submitLabel }: { ima
 // The parent form (AdminProductForm) submits via onSubmit and navigates away immediately rather
 // than waiting on createProduct/updateProduct — so there's no meaningful "saving" pending state
 // to show here beyond the client-side upload progress this button already gates on.
-function SubmitButton({ canSubmit, stillUploading, submitLabel }: { canSubmit: boolean; stillUploading: boolean; submitLabel: string }) {
+function SubmitButton({ canSubmit, isSubmitting, stillUploading, submitLabel }: { canSubmit: boolean; isSubmitting: boolean; stillUploading: boolean; submitLabel: string }) {
   return (
-    <button type="submit" disabled={!canSubmit} className="h-12 bg-primary font-bold text-primary-foreground disabled:cursor-not-allowed disabled:opacity-50">
-      {stillUploading ? "Uploading..." : submitLabel}
-    </button>
+    <div className="sticky bottom-0 z-20 -mx-6 border-t border-border bg-background/95 px-6 py-3 backdrop-blur-sm">
+      <button type="submit" disabled={!canSubmit || isSubmitting} className="h-12 w-full bg-primary font-bold text-primary-foreground disabled:cursor-not-allowed disabled:opacity-50">
+        {isSubmitting ? (submitLabel === "Save changes" ? "Saving changes..." : "Creating product...") : stillUploading ? "Uploading..." : submitLabel}
+      </button>
+    </div>
   )
 }

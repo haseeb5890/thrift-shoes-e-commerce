@@ -107,9 +107,22 @@ export async function updateProduct(formData: FormData): Promise<{ error: string
     if (!existingProduct) return { error: "Product not found" }
 
     const data = parseProductFields(formData)
-    const newImageUrls = mediaUrls(formData, "imageUrls")
+    const submittedImageUrls = [...new Set(mediaUrls(formData, "imageUrls"))]
     const newVideoUrl = mediaUrls(formData, "videoUrl")[0] ?? null
     const removeIds = formData.getAll("removeMediaIds").map(String).filter(Boolean)
+
+    const existingImages = await db
+      .select()
+      .from(productMedia)
+      .where(and(eq(productMedia.productId, productId), eq(productMedia.kind, "image")))
+      .orderBy(asc(productMedia.sortOrder))
+    const remainingImages = existingImages.filter((image) => !removeIds.includes(image.id))
+    const submittedUrlSet = new Set(submittedImageUrls)
+    const orderedImageUrls = [
+      ...submittedImageUrls,
+      ...remainingImages.filter((image) => !submittedUrlSet.has(image.url)).map((image) => image.url),
+    ]
+    if (orderedImageUrls.length === 0) return { error: "A product must keep at least one image" }
 
     if (removeIds.length) {
       const removedRows = await db
@@ -120,16 +133,22 @@ export async function updateProduct(formData: FormData): Promise<{ error: string
       await deleteMediaByUrls(removedRows.map((row) => row.url))
     }
 
-    const existingImages = await db.select().from(productMedia).where(and(eq(productMedia.productId, productId), eq(productMedia.kind, "image"))).orderBy(asc(productMedia.sortOrder))
-    const nextSortOrder = existingImages.reduce((max, row) => Math.max(max, row.sortOrder), -1) + 1
+    const existingImagesByUrl = new Map(remainingImages.map((image) => [image.url, image]))
+    const newImageRows: (typeof productMedia.$inferInsert)[] = []
+    await Promise.all(orderedImageUrls.map(async (url, sortOrder) => {
+      const existingImage = existingImagesByUrl.get(url)
+      if (existingImage) {
+        await db.update(productMedia).set({ sortOrder }).where(eq(productMedia.id, existingImage.id))
+      } else {
+        newImageRows.push({ id: crypto.randomUUID(), productId, url, kind: "image", sortOrder })
+      }
+    }))
+    if (newImageRows.length) await db.insert(productMedia).values(newImageRows)
 
-    const mediaRows = newImageUrls.map((url, index) => ({ id: crypto.randomUUID(), productId, url, kind: "image", sortOrder: nextSortOrder + index }))
-    if (newVideoUrl) mediaRows.push({ id: crypto.randomUUID(), productId, url: newVideoUrl, kind: "video", sortOrder: 0 })
-    if (mediaRows.length) await db.insert(productMedia).values(mediaRows)
-
-    if (existingImages.length === 0 && newImageUrls.length === 0) return { error: "A product must keep at least one image" }
-
-    const cover = existingImages[0] ?? (newImageUrls[0] ? { url: newImageUrls[0] } : null)
+    if (newVideoUrl) {
+      await db.insert(productMedia).values({ id: crypto.randomUUID(), productId, url: newVideoUrl, kind: "video", sortOrder: 0 })
+    }
+    const cover = { url: orderedImageUrls[0] }
 
     // Track when the product actually became/stopped being sold out, independent of how stock
     // got there (checkout or a manual edit) — the sold-product storage cleanup cron measures its
